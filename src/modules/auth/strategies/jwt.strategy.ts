@@ -1,0 +1,39 @@
+import { Injectable } from '@nestjs/common';
+import { PassportStrategy } from '@nestjs/passport';
+import { ExtractJwt, Strategy } from 'passport-jwt';
+import { ConfigService } from '@nestjs/config';
+
+export interface JwtPayload {
+  sub: number;
+  cedula: string;
+  correo: string;
+  nombres: string;
+  apellidos: string;
+  rol: string;
+  carrera?: string | null;
+  cliente?: 'web' | 'movil';
+}
+
+@Injectable()
+export class JwtStrategy extends PassportStrategy(Strategy) {
+  constructor(configService: ConfigService) {
+    super({
+      jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
+      ignoreExpiration: false,
+      secretOrKey: configService.get<string>('JWT_SECRET') ?? 'secret',
+    });
+  }
+
+  async validate(payload: JwtPayload) {
+    return {
+      sub: payload.sub,
+      cedula: payload.cedula,
+      correo: payload.correo,
+      nombres: payload.nombres,
+      apellidos: payload.apellidos,
+      rol: payload.rol,
+      carrera: payload.carrera ?? null,
+      cliente: payload.cliente ?? 'web',
+    };
+  }
+}
