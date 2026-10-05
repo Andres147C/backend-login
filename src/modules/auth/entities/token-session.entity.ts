@@ -24,7 +24,7 @@ export class TokenSession {
   token_string: string;
 
   /** Fin de la sesión: expiración del JWT (web) o del refresh token (móvil). */
-  @Column()
+  @Column({ type: 'timestamptz' })
   fecha_expiracion: Date;
 
   @Column({ type: 'varchar', length: 10, default: 'web' })
@@ -37,9 +37,9 @@ export class TokenSession {
   @Column({ type: 'varchar', length: 64, nullable: true })
   refresh_hash: string | null;
 
-  @Column({ type: 'timestamp', nullable: true })
+  @Column({ type: 'timestamptz', nullable: true })
   refresh_expira: Date | null;
 
-  @CreateDateColumn({ name: 'creado_at' })
+  @CreateDateColumn({ name: 'creado_at', type: 'timestamptz' })
   creado_at: Date;
 }

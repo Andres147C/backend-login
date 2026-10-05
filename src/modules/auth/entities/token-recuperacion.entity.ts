@@ -21,12 +21,12 @@ export class TokenRecuperacion {
   @Column({ length: 255 })
   token_hash: string;
 
-  @Column()
+  @Column({ type: 'timestamptz' })
   expira_en: Date;
 
   @Column({ default: false })
   utilizado: boolean;
 
-  @CreateDateColumn({ name: 'creado_at' })
+  @CreateDateColumn({ name: 'creado_at', type: 'timestamptz' })
   creado_at: Date;
 }

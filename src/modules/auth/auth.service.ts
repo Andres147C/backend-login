@@ -5,7 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { DataSource, Repository } from 'typeorm';
 import { JwtService, JwtSignOptions } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import * as bcrypt from 'bcrypt';
@@ -41,6 +41,7 @@ export class AuthService {
     private mailService: MailService,
     private configService: ConfigService,
     private permisosService: PermisosService,
+    private dataSource: DataSource,
   ) {}
 
   /** Datos públicos del usuario (respuesta de login y de /auth/me). */
@@ -87,6 +88,7 @@ export class AuthService {
     cliente: TipoCliente,
     dispositivo: string | null,
     sesion?: TokenSession,
+    sesiones: Repository<TokenSession> = this.tokenRepository,
   ) {
     const esMovil = cliente === 'movil';
     const payload = {
@@ -122,7 +124,7 @@ export class AuthService {
       refreshExpira = new Date(Date.now() + dias * MS_POR_DIA);
     }
 
-    await this.tokenRepository.save({
+    await sesiones.save({
       ...(sesion ? { id: sesion.id } : {}),
       usuario,
       cliente,
@@ -189,14 +191,18 @@ export class AuthService {
     // Una sesión activa por tipo de cliente: entrar desde el celular no
     // cierra la sesión web (y viceversa), pero un segundo login web sí
     // reemplaza al anterior.
+    //
+    // Se hace en una transacción que bloquea la fila del usuario: si llegan
+    // dos logins a la vez (doble toque en la app, efecto ejecutado dos veces),
+    // el segundo espera al primero y lo reemplaza, en vez de dejar dos
+    // sesiones guardadas.
     const cliente = loginDto.cliente ?? 'web';
-    await this.tokenRepository.delete({ usuario: { id: usuario.id }, cliente });
-
-    const tokens = await this.emitirSesion(
-      usuario,
-      cliente,
-      loginDto.dispositivo ?? null,
-    );
+    const tokens = await this.dataSource.transaction(async (manager) => {
+      await manager.query('SELECT 1 FROM "usuarios" WHERE "id" = $1 FOR UPDATE', [usuario.id]);
+      const sesiones = manager.getRepository(TokenSession);
+      await sesiones.delete({ usuario: { id: usuario.id }, cliente });
+      return this.emitirSesion(usuario, cliente, loginDto.dispositivo ?? null, undefined, sesiones);
+    });
 
     return {
       ...tokens,
