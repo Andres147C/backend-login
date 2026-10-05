@@ -1,9 +1,8 @@
 # backend-login
 
 API de autenticación (login, cierre de sesión, recuperación de contraseña
-y cambio de clave) construida con **NestJS + Sequelize** (`sequelize-typescript`)
-sobre la base de datos PostgreSQL **guanabana3**. El esquema lo crean las
-migraciones del proyecto `../database`; este backend nunca sincroniza tablas.
+y cambio de clave) construida con **NestJS + TypeORM** sobre la base de datos
+PostgreSQL **guanabana3**.
 
 Esta API es el backend que consume el proyecto `frontend-login`.
 

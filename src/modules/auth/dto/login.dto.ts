@@ -7,7 +7,7 @@ import {
   MaxLength,
   MinLength,
 } from 'class-validator';
-import type { TipoCliente } from '../models/token-session.model';
+import type { TipoCliente } from '../entities/token-session.entity';
 
 export class LoginDto {
   // Acepta RUC (13 digitos) o cedula (10 digitos), tal como se muestra
