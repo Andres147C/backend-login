@@ -1,22 +1,24 @@
+import { Transform } from 'class-transformer';
 import {
+  IsEmail,
   IsIn,
   IsNotEmpty,
   IsOptional,
   IsString,
-  Matches,
   MaxLength,
   MinLength,
 } from 'class-validator';
 import type { TipoCliente } from '../entities/token-session.entity';
 
 export class LoginDto {
-  // Acepta RUC (13 digitos) o cedula (10 digitos), tal como se muestra
-  // en el formulario de inicio de sesion.
-  @IsString()
-  @Matches(/^\d{10}(\d{3})?$/, {
-    message: 'Ingrese un RUC (13 dígitos) o cédula (10 dígitos) válido',
-  })
-  ruc: string;
+  // El inicio de sesión es solo con correo (ej. e2300625098@live.uleam.edu.ec).
+  // Se compara sin distinguir mayúsculas ni espacios alrededor.
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim().toLowerCase() : value,
+  )
+  @MaxLength(150, { message: 'El correo no puede superar 150 caracteres' })
+  @IsEmail({}, { message: 'Ingrese un correo electrónico válido' })
+  correo: string;
 
   @IsString()
   @MinLength(1, { message: 'La contraseña es requerida' })

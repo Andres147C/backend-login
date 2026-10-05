@@ -11,7 +11,9 @@ export class ResetPasswordDto {
 
   @IsString()
   @MinLength(8, { message: 'La contraseña debe tener mínimo 8 caracteres' })
-  @Matches(/(?=.*\d)/, { message: 'La contraseña debe tener al menos un número' })
+  @Matches(/(?=.*\d)/, {
+    message: 'La contraseña debe tener al menos un número',
+  })
   @Matches(/(?=.*[A-Z])/, {
     message: 'La contraseña debe tener al menos una mayúscula',
   })
@@ -22,9 +24,15 @@ export class ResetPasswordDto {
 }
 
 export class CambiarClaveDto {
+  @IsString({ message: 'La contraseña actual es requerida' })
+  @MinLength(1, { message: 'La contraseña actual es requerida' })
+  claveActual: string;
+
   @IsString()
   @MinLength(8, { message: 'La contraseña debe tener mínimo 8 caracteres' })
-  @Matches(/(?=.*\d)/, { message: 'La contraseña debe tener al menos un número' })
+  @Matches(/(?=.*\d)/, {
+    message: 'La contraseña debe tener al menos un número',
+  })
   @Matches(/(?=.*[A-Z])/, {
     message: 'La contraseña debe tener al menos una mayúscula',
   })

@@ -47,7 +47,7 @@ Por defecto corre en `http://localhost:3001`.
 
 | Método | Ruta                          | Descripción                                   | Auth |
 |--------|-------------------------------|------------------------------------------------|------|
-| POST   | `/auth/login`                 | Inicia sesión con RUC/cédula + contraseña       | No   |
+| POST   | `/auth/login`                 | Inicia sesión con correo + contraseña           | No   |
 | GET    | `/auth/me`                    | Perfil codificado en el token (para reconstruir sesión desde otro proyecto) | Sí |
 | POST   | `/auth/logout`                | Cierra la sesión activa                         | Sí   |
 | POST   | `/auth/refresh`               | Renueva la sesión móvil con el `refresh_token`  | No   |
@@ -58,7 +58,7 @@ Por defecto corre en `http://localhost:3001`.
 
 `POST /auth/login` — body:
 ```json
-{ "ruc": "1311111111", "password": "1311111111" }
+{ "correo": "e2300625098@live.uleam.edu.ec", "password": "1311111111" }
 ```
 
 `POST /auth/recuperar` — body:
@@ -95,7 +95,7 @@ El token sirve en **todos** los backends del proyecto (ej.
 
    ```http
    POST /auth/login
-   { "ruc": "1311111111", "password": "••••", "cliente": "movil", "dispositivo": "Samsung A54" }
+   { "correo": "e2300625098@live.uleam.edu.ec", "password": "••••", "cliente": "movil", "dispositivo": "Samsung A54" }
    ```
 
    Respuesta:

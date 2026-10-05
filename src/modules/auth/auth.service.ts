@@ -5,7 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, Repository } from 'typeorm';
+import { DataSource, Not, Repository } from 'typeorm';
 import { JwtService, JwtSignOptions } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import * as bcrypt from 'bcrypt';
@@ -26,7 +26,24 @@ const MAX_INTENTOS_FALLIDOS = 5;
 const DURACION_TOKEN_RECUPERACION_MS = 15 * 60 * 1000; // 15 minutos
 const MS_POR_DIA = 24 * 60 * 60 * 1000;
 
-const sha256 = (valor: string) => crypto.createHash('sha256').update(valor).digest('hex');
+const sha256 = (valor: string) =>
+  crypto.createHash('sha256').update(valor).digest('hex');
+
+// Hash bcrypt de relleno: se compara cuando el usuario no existe para que la
+// respuesta tarde lo mismo y no revele qué correos están registrados.
+const HASH_FALSO = bcrypt.hashSync(crypto.randomBytes(16).toString('hex'), 10);
+
+/**
+ * Una cuenta inactiva puede estarlo por dos motivos:
+ *  - bloqueada por intentos fallidos (intentos_fallidos >= MAX): el propio
+ *    usuario la reactiva recuperando su contraseña.
+ *  - desactivada por un administrador/docente: solo ellos la reactivan.
+ */
+const estaBloqueadaPorIntentos = (usuario: Usuario) =>
+  !usuario.activo && usuario.intentos_fallidos >= MAX_INTENTOS_FALLIDOS;
+
+const puedeRecuperar = (usuario: Usuario) =>
+  usuario.activo || estaBloqueadaPorIntentos(usuario);
 
 @Injectable()
 export class AuthService {
@@ -55,10 +72,15 @@ export class AuthService {
       telefono: usuario.telefono,
       rol: usuario.rol.nombre_rol,
       carrera: usuario.carrera
-        ? { id: usuario.carrera.id, codigo: usuario.carrera.codigo, nombre: usuario.carrera.nombre }
+        ? {
+            id: usuario.carrera.id,
+            codigo: usuario.carrera.codigo,
+            nombre: usuario.carrera.nombre,
+          }
         : null,
       permisos: await this.permisosService.codigos(usuario.id),
       permisos_detalle: await this.permisosService.detalle(usuario.id),
+      debe_cambiar_clave: usuario.debeCambiarClave,
     };
   }
 
@@ -67,8 +89,11 @@ export class AuthService {
    * delega o quita un permiso, el menú lo refleja al recargar.
    */
   async perfil(usuarioId: number, cliente: TipoCliente) {
-    const usuario = await this.usuarioRepository.findOne({ where: { id: usuarioId } });
-    if (!usuario || !usuario.activo) throw new UnauthorizedException('Sesión inválida');
+    const usuario = await this.usuarioRepository.findOne({
+      where: { id: usuarioId },
+    });
+    if (!usuario || !usuario.activo)
+      throw new UnauthorizedException('Sesión inválida');
     // `sub` se mantiene por compatibilidad con los clientes que ya lo usan.
     return { sub: usuario.id, cliente, ...(await this.perfilDe(usuario)) };
   }
@@ -119,7 +144,9 @@ export class AuthService {
     let refresh_token: string | undefined;
     let refreshExpira: Date | null = null;
     if (esMovil) {
-      const dias = Number(this.configService.get<string>('REFRESH_MOVIL_DIAS') ?? 30);
+      const dias = Number(
+        this.configService.get<string>('REFRESH_MOVIL_DIAS') ?? 30,
+      );
       refresh_token = crypto.randomBytes(48).toString('base64url');
       refreshExpira = new Date(Date.now() + dias * MS_POR_DIA);
     }
@@ -136,7 +163,8 @@ export class AuthService {
       refresh_expira: refreshExpira,
     });
 
-    const segundosHasta = (fecha: Date) => Math.floor((fecha.getTime() - Date.now()) / 1000);
+    const segundosHasta = (fecha: Date) =>
+      Math.floor((fecha.getTime() - Date.now()) / 1000);
     return {
       access_token,
       token_type: 'Bearer',
@@ -147,46 +175,71 @@ export class AuthService {
     };
   }
 
-  /** El formulario pide "RUC" (13 dígitos); internamente se usa la cédula (10). */
-  private extraerCedula(ruc: string): string {
-    return ruc.length === 13 ? ruc.substring(0, 10) : ruc;
+  /** Busca por correo sin distinguir mayúsculas (los correos se guardan en minúsculas). */
+  private buscarPorCorreo(correo: string) {
+    return this.usuarioRepository
+      .createQueryBuilder('u')
+      .leftJoinAndSelect('u.rol', 'rol')
+      .leftJoinAndSelect('u.carrera', 'carrera')
+      .where('LOWER(u.correo) = :correo', {
+        correo: correo.trim().toLowerCase(),
+      })
+      .getOne();
   }
 
   async login(loginDto: LoginDto) {
-    const cedula = this.extraerCedula(loginDto.ruc);
-
-    const usuario = await this.usuarioRepository.findOne({
-      where: { cedula },
-      relations: ['rol'],
-    });
-
-    if (!usuario) throw new UnauthorizedException('Credenciales inválidas');
-    if (!usuario.activo) {
-      throw new UnauthorizedException(
-        'Cuenta desactivada. Contacta a un administrador o recupera tu contraseña.',
-      );
-    }
+    const usuario = await this.buscarPorCorreo(loginDto.correo);
 
     const passwordValido = await bcrypt.compare(
       loginDto.password,
-      usuario.password_hash,
+      usuario?.password_hash ?? HASH_FALSO,
     );
 
-    if (!passwordValido) {
-      usuario.intentos_fallidos += 1;
-      if (usuario.intentos_fallidos >= MAX_INTENTOS_FALLIDOS) {
-        usuario.activo = false;
-      }
-      await this.usuarioRepository.save(usuario);
+    if (!usuario) throw new UnauthorizedException('Credenciales inválidas');
+
+    if (!usuario.activo) {
+      // El estado de la cuenta solo se revela a quien conoce la contraseña.
+      if (!passwordValido)
+        throw new UnauthorizedException('Credenciales inválidas');
       throw new UnauthorizedException(
-        usuario.activo
-          ? 'Credenciales inválidas'
-          : 'Cuenta bloqueada por múltiples intentos fallidos. Recupera tu contraseña para reactivarla.',
+        estaBloqueadaPorIntentos(usuario)
+          ? 'Cuenta bloqueada por múltiples intentos fallidos. Recupera tu contraseña para reactivarla.'
+          : 'Cuenta desactivada. Contacta a un administrador o docente.',
       );
     }
 
-    usuario.intentos_fallidos = 0;
-    await this.usuarioRepository.save(usuario);
+    if (!passwordValido) {
+      // Incremento atómico: dos intentos simultáneos cuentan como dos.
+      await this.usuarioRepository.increment(
+        { id: usuario.id },
+        'intentos_fallidos',
+        1,
+      );
+      await this.usuarioRepository
+        .createQueryBuilder()
+        .update(Usuario)
+        .set({ activo: false })
+        .where('id = :id AND intentos_fallidos >= :max', {
+          id: usuario.id,
+          max: MAX_INTENTOS_FALLIDOS,
+        })
+        .execute();
+      const actual = await this.usuarioRepository.findOne({
+        where: { id: usuario.id },
+      });
+      throw new UnauthorizedException(
+        actual?.activo === false
+          ? 'Cuenta bloqueada por múltiples intentos fallidos. Recupera tu contraseña para reactivarla.'
+          : 'Credenciales inválidas',
+      );
+    }
+
+    if (usuario.intentos_fallidos !== 0) {
+      await this.usuarioRepository.update(
+        { id: usuario.id },
+        { intentos_fallidos: 0 },
+      );
+    }
 
     // Una sesión activa por tipo de cliente: entrar desde el celular no
     // cierra la sesión web (y viceversa), pero un segundo login web sí
@@ -198,10 +251,19 @@ export class AuthService {
     // sesiones guardadas.
     const cliente = loginDto.cliente ?? 'web';
     const tokens = await this.dataSource.transaction(async (manager) => {
-      await manager.query('SELECT 1 FROM "usuarios" WHERE "id" = $1 FOR UPDATE', [usuario.id]);
+      await manager.query(
+        'SELECT 1 FROM "usuarios" WHERE "id" = $1 FOR UPDATE',
+        [usuario.id],
+      );
       const sesiones = manager.getRepository(TokenSession);
       await sesiones.delete({ usuario: { id: usuario.id }, cliente });
-      return this.emitirSesion(usuario, cliente, loginDto.dispositivo ?? null, undefined, sesiones);
+      return this.emitirSesion(
+        usuario,
+        cliente,
+        loginDto.dispositivo ?? null,
+        undefined,
+        sesiones,
+      );
     });
 
     return {
@@ -219,9 +281,15 @@ export class AuthService {
       relations: ['usuario', 'usuario.rol', 'usuario.carrera'],
     });
 
-    if (!sesion || !sesion.refresh_expira || sesion.refresh_expira < new Date()) {
+    if (
+      !sesion ||
+      !sesion.refresh_expira ||
+      sesion.refresh_expira < new Date()
+    ) {
       if (sesion) await this.tokenRepository.delete({ id: sesion.id });
-      throw new UnauthorizedException('Sesión expirada, inicia sesión nuevamente');
+      throw new UnauthorizedException(
+        'Sesión expirada, inicia sesión nuevamente',
+      );
     }
 
     if (!sesion.usuario.activo) {
@@ -230,7 +298,12 @@ export class AuthService {
     }
 
     // Se vuelve a leer el usuario, así un cambio de rol se refleja al renovar.
-    return this.emitirSesion(sesion.usuario, sesion.cliente, sesion.dispositivo, sesion);
+    return this.emitirSesion(
+      sesion.usuario,
+      sesion.cliente,
+      sesion.dispositivo,
+      sesion,
+    );
   }
 
   async logout(tokenRecibido: string) {
@@ -244,31 +317,30 @@ export class AuthService {
   }
 
   async solicitarRecuperacion(recuperarDto: RecuperarDto) {
-    const usuario = await this.usuarioRepository.findOne({
-      where: { correo: recuperarDto.correo },
-    });
+    const usuario = await this.buscarPorCorreo(recuperarDto.correo);
 
-    // Por seguridad, no revelamos si el correo existe o no en el sistema.
-    if (usuario && usuario.activo) {
+    // Por seguridad, no revelamos si el correo existe o no en el sistema:
+    // misma respuesta y el correo se envía en segundo plano (si falla, solo
+    // queda en el log; no cambia la respuesta ni su duración).
+    // Las cuentas bloqueadas por intentos fallidos también pueden recuperar
+    // su contraseña (es la forma de reactivarlas).
+    if (usuario && puedeRecuperar(usuario)) {
       await this.tokenRecuperacionRepository.delete({
         usuario: { id: usuario.id },
       });
 
       const token = crypto.randomBytes(32).toString('hex');
-      const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
 
       await this.tokenRecuperacionRepository.save({
         usuario,
-        token_hash: tokenHash,
+        token_hash: sha256(token),
         expira_en: new Date(Date.now() + DURACION_TOKEN_RECUPERACION_MS),
         utilizado: false,
       });
 
-      await this.mailService.enviarRecuperacion(
-        usuario.correo,
-        token,
-        usuario.nombres,
-      );
+      void this.mailService
+        .enviarRecuperacion(usuario.correo, token, usuario.nombres)
+        .catch(() => undefined); // MailService ya registra el error.
     }
 
     return {
@@ -279,10 +351,8 @@ export class AuthService {
   }
 
   async verificarTokenRecuperacion(token: string) {
-    const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
-
     const tokenRec = await this.tokenRecuperacionRepository.findOne({
-      where: { token_hash: tokenHash, utilizado: false },
+      where: { token_hash: sha256(token), utilizado: false },
     });
 
     if (!tokenRec) throw new BadRequestException('Token inválido');
@@ -296,13 +366,8 @@ export class AuthService {
   }
 
   async resetPassword(resetDto: ResetPasswordDto) {
-    const tokenHash = crypto
-      .createHash('sha256')
-      .update(resetDto.token)
-      .digest('hex');
-
     const tokenRec = await this.tokenRecuperacionRepository.findOne({
-      where: { token_hash: tokenHash, utilizado: false },
+      where: { token_hash: sha256(resetDto.token), utilizado: false },
       relations: ['usuario'],
     });
 
@@ -310,37 +375,73 @@ export class AuthService {
 
     if (tokenRec.expira_en < new Date()) {
       await this.tokenRecuperacionRepository.delete(tokenRec.id);
-      throw new BadRequestException('El enlace ha expirado, solicita uno nuevo');
+      throw new BadRequestException(
+        'El enlace ha expirado, solicita uno nuevo',
+      );
     }
 
-    tokenRec.usuario.password_hash = await bcrypt.hash(
-      resetDto.newPassword,
-      10,
-    );
-    tokenRec.usuario.activo = true;
-    tokenRec.usuario.intentos_fallidos = 0;
-    tokenRec.usuario.debeCambiarClave = false;
+    const usuario = tokenRec.usuario;
+    // Si un administrador desactivó la cuenta después de pedir el enlace, la
+    // recuperación no la reactiva.
+    if (!puedeRecuperar(usuario)) {
+      await this.tokenRecuperacionRepository.delete(tokenRec.id);
+      throw new BadRequestException(
+        'Cuenta desactivada. Contacta a un administrador o docente.',
+      );
+    }
 
-    await this.usuarioRepository.save(tokenRec.usuario);
-    await this.tokenRecuperacionRepository.delete(tokenRec.id);
-    // Cerramos cualquier sesión activa por seguridad.
-    await this.tokenRepository.delete({ usuario: { id: tokenRec.usuario.id } });
-
-    return { success: true, message: 'Contraseña actualizada correctamente' };
-  }
-
-  async cambiarClave(usuarioId: number, dto: CambiarClaveDto) {
-    const usuario = await this.usuarioRepository.findOne({
-      where: { id: usuarioId },
-    });
-    if (!usuario) throw new NotFoundException('Usuario no encontrado');
-
-    usuario.password_hash = await bcrypt.hash(dto.nuevaClave, 10);
+    usuario.password_hash = await bcrypt.hash(resetDto.newPassword, 10);
     usuario.activo = true;
     usuario.intentos_fallidos = 0;
     usuario.debeCambiarClave = false;
 
-    await this.usuarioRepository.save(usuario);
+    await this.dataSource.transaction(async (manager) => {
+      await manager.save(usuario);
+      await manager.delete(TokenRecuperacion, { id: tokenRec.id });
+      // Cerramos cualquier sesión activa por seguridad.
+      await manager.delete(TokenSession, { usuario: { id: usuario.id } });
+    });
+
+    return { success: true, message: 'Contraseña actualizada correctamente' };
+  }
+
+  /**
+   * Cambio de contraseña estando autenticado (primer ingreso o desde el
+   * perfil). Exige la contraseña actual y cierra las demás sesiones.
+   */
+  async cambiarClave(
+    usuarioId: number,
+    tokenActual: string,
+    dto: CambiarClaveDto,
+  ) {
+    const usuario = await this.usuarioRepository.findOne({
+      where: { id: usuarioId },
+    });
+    if (!usuario) throw new NotFoundException('Usuario no encontrado');
+    // Una cuenta desactivada o bloqueada no se reactiva desde aquí.
+    if (!usuario.activo) throw new UnauthorizedException('Cuenta desactivada');
+
+    if (!(await bcrypt.compare(dto.claveActual, usuario.password_hash))) {
+      throw new BadRequestException('La contraseña actual no es correcta');
+    }
+    if (dto.claveActual === dto.nuevaClave) {
+      throw new BadRequestException(
+        'La nueva contraseña debe ser distinta de la actual',
+      );
+    }
+
+    usuario.password_hash = await bcrypt.hash(dto.nuevaClave, 10);
+    usuario.intentos_fallidos = 0;
+    usuario.debeCambiarClave = false;
+
+    await this.dataSource.transaction(async (manager) => {
+      await manager.save(usuario);
+      // Se mantiene solo la sesión desde la que se cambió la clave.
+      await manager.delete(TokenSession, {
+        usuario: { id: usuario.id },
+        token_string: Not(tokenActual),
+      });
+    });
 
     return { success: true, message: 'Contraseña actualizada con éxito' };
   }
