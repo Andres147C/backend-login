@@ -20,12 +20,17 @@ import { PermisosGuard } from './guards/permisos.guard';
     PassportModule,
     ConfigModule,
     MailModule,
-    TypeOrmModule.forFeature([TokenSession, TokenRecuperacion, Usuario, Carrera]),
+    TypeOrmModule.forFeature([
+      TokenSession,
+      TokenRecuperacion,
+      Usuario,
+      Carrera,
+    ]),
     JwtModule.registerAsync({
       imports: [ConfigModule],
       inject: [ConfigService],
       useFactory: (configService: ConfigService) => ({
-        secret: configService.get<string>('JWT_SECRET'),
+        secret: configService.getOrThrow<string>('JWT_SECRET'),
         signOptions: {
           // El valor viene de .env como string genérico; @nestjs/jwt espera
           // el tipo literal `StringValue` de la librería `ms` (ej: '24h').
@@ -36,7 +41,20 @@ import { PermisosGuard } from './guards/permisos.guard';
     }),
   ],
   controllers: [AuthController],
-  providers: [AuthService, JwtStrategy, JwtGuard, PermisosService, PermisosGuard],
-  exports: [JwtGuard, PermisosGuard, PermisosService, JwtModule, PassportModule, TypeOrmModule],
+  providers: [
+    AuthService,
+    JwtStrategy,
+    JwtGuard,
+    PermisosService,
+    PermisosGuard,
+  ],
+  exports: [
+    JwtGuard,
+    PermisosGuard,
+    PermisosService,
+    JwtModule,
+    PassportModule,
+    TypeOrmModule,
+  ],
 })
 export class AuthModule {}

@@ -4,7 +4,7 @@ import request from 'supertest';
 import { App } from 'supertest/types';
 import { AppModule } from './../src/app.module';
 
-// NOTA: este test requiere una base de datos MySQL accesible
+// NOTA: este test requiere una base de datos PostgreSQL accesible
 // (variables de entorno DB_*), ya que AppModule conecta TypeORM al iniciar.
 describe('AppController (e2e)', () => {
   let app: INestApplication<App>;

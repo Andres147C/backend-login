@@ -71,6 +71,7 @@ export class AuthController {
     return this.authService.solicitarRecuperacion(recuperarDto);
   }
 
+  @Throttle({ default: { limit: 20, ttl: 60000 } })
   @Get('verificar-token/:token')
   verificarToken(@Param('token') token: string) {
     return this.authService.verificarTokenRecuperacion(token);
@@ -82,6 +83,7 @@ export class AuthController {
     return this.authService.resetPassword(resetDto);
   }
 
+  @Throttle({ default: { limit: 5, ttl: 60000 } })
   @UseGuards(JwtGuard)
   @Post('cambiar-clave')
   async cambiarClave(
@@ -89,9 +91,10 @@ export class AuthController {
     @Body() dto: CambiarClaveDto,
   ) {
     const usuarioId = req.user?.sub;
-    if (!usuarioId) {
+    const token = req.headers.authorization?.split(' ')[1];
+    if (!usuarioId || !token) {
       throw new UnauthorizedException('No se pudo identificar al usuario');
     }
-    return this.authService.cambiarClave(usuarioId, dto);
+    return this.authService.cambiarClave(usuarioId, token, dto);
   }
 }

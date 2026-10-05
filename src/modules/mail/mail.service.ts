@@ -2,6 +2,16 @@ import { Injectable, Logger } from '@nestjs/common';
 import { MailerService } from '@nestjs-modules/mailer';
 import { ConfigService } from '@nestjs/config';
 
+/** Escapa texto para insertarlo en HTML (nombres, nombre de la app, URL). */
+const escaparHtml = (texto: string) =>
+  texto.replace(
+    /[&<>"']/g,
+    (c) =>
+      ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[
+        c
+      ]!,
+  );
+
 @Injectable()
 export class MailService {
   private readonly logger = new Logger(MailService.name);
@@ -14,13 +24,17 @@ export class MailService {
   async enviarRecuperacion(correo: string, token: string, nombres: string) {
     const frontendUrl = this.configService.get<string>('FRONTEND_URL');
     const appName = this.configService.get<string>('APP_NAME') ?? 'Sistema';
-    const url = `${frontendUrl}/reset-password?token=${token}`;
+    const url = `${frontendUrl}/reset-password?token=${encodeURIComponent(token)}`;
 
     try {
       await this.mailerService.sendMail({
         to: correo,
         subject: `Recuperación de contraseña - ${appName}`,
-        html: this.plantillaRecuperacion(url, nombres, appName),
+        html: this.plantillaRecuperacion(
+          escaparHtml(url),
+          escaparHtml(nombres ?? ''),
+          escaparHtml(appName),
+        ),
       });
     } catch (error) {
       this.logger.error(

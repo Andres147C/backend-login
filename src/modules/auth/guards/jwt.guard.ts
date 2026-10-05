@@ -25,20 +25,31 @@ export class JwtGuard extends AuthGuard('jwt') {
 
     const sesion = await this.tokenRepository.findOne({
       where: { token_string: token },
+      relations: ['usuario'],
     });
     if (!sesion) {
-      throw new UnauthorizedException('Sesión cerrada, inicie sesión nuevamente');
+      throw new UnauthorizedException(
+        'Sesión cerrada, inicie sesión nuevamente',
+      );
     }
     if (sesion.fecha_expiracion < new Date()) {
       await this.tokenRepository.delete({ id: sesion.id });
-      throw new UnauthorizedException('Sesión expirada, inicie sesión nuevamente');
+      throw new UnauthorizedException(
+        'Sesión expirada, inicie sesión nuevamente',
+      );
+    }
+    // Una cuenta desactivada o bloqueada pierde la sesión de inmediato.
+    if (!sesion.usuario?.activo) {
+      await this.tokenRepository.delete({ id: sesion.id });
+      throw new UnauthorizedException('Cuenta desactivada');
     }
 
     return true;
   }
 
   handleRequest<TUser = unknown>(err: unknown, user: unknown): TUser {
-    if (err || !user) throw new UnauthorizedException('Token inválido o expirado');
+    if (err || !user)
+      throw new UnauthorizedException('Token inválido o expirado');
     return user as TUser;
   }
 }
