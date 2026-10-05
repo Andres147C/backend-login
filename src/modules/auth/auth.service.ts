@@ -30,7 +30,7 @@ const sha256 = (valor: string) =>
   crypto.createHash('sha256').update(valor).digest('hex');
 
 // Hash bcrypt de relleno: se compara cuando el usuario no existe para que la
-// respuesta tarde lo mismo y no revele qué cédulas están registradas.
+// respuesta tarde lo mismo y no revele qué correos están registrados.
 const HASH_FALSO = bcrypt.hashSync(crypto.randomBytes(16).toString('hex'), 10);
 
 /**
@@ -175,18 +175,20 @@ export class AuthService {
     };
   }
 
-  /** El formulario pide "RUC" (13 dígitos); internamente se usa la cédula (10). */
-  private extraerCedula(ruc: string): string {
-    return ruc.length === 13 ? ruc.substring(0, 10) : ruc;
+  /** Busca por correo sin distinguir mayúsculas (los correos se guardan en minúsculas). */
+  private buscarPorCorreo(correo: string) {
+    return this.usuarioRepository
+      .createQueryBuilder('u')
+      .leftJoinAndSelect('u.rol', 'rol')
+      .leftJoinAndSelect('u.carrera', 'carrera')
+      .where('LOWER(u.correo) = :correo', {
+        correo: correo.trim().toLowerCase(),
+      })
+      .getOne();
   }
 
   async login(loginDto: LoginDto) {
-    const cedula = this.extraerCedula(loginDto.ruc);
-
-    const usuario = await this.usuarioRepository.findOne({
-      where: { cedula },
-      relations: ['rol'],
-    });
+    const usuario = await this.buscarPorCorreo(loginDto.correo);
 
     const passwordValido = await bcrypt.compare(
       loginDto.password,
@@ -315,9 +317,7 @@ export class AuthService {
   }
 
   async solicitarRecuperacion(recuperarDto: RecuperarDto) {
-    const usuario = await this.usuarioRepository.findOne({
-      where: { correo: recuperarDto.correo.trim().toLowerCase() },
-    });
+    const usuario = await this.buscarPorCorreo(recuperarDto.correo);
 
     // Por seguridad, no revelamos si el correo existe o no en el sistema:
     // misma respuesta y el correo se envía en segundo plano (si falla, solo
