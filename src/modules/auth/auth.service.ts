@@ -4,15 +4,18 @@ import {
   BadRequestException,
   NotFoundException,
 } from '@nestjs/common';
-import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { InjectConnection, InjectModel } from '@nestjs/sequelize';
+import { Transaction } from 'sequelize';
+import { Sequelize } from 'sequelize-typescript';
 import { JwtService, JwtSignOptions } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import * as bcrypt from 'bcrypt';
 import * as crypto from 'crypto';
-import { Usuario } from '../usuarios/entities/usuario.entity';
-import { TokenSession, TipoCliente } from './entities/token-session.entity';
-import { TokenRecuperacion } from './entities/token-recuperacion.entity';
+import { Usuario } from '../usuarios/models/usuario.model';
+import { Rol } from '../roles/models/rol.model';
+import { Carrera } from '../carreras/models/carrera.model';
+import { TokenSession, TipoCliente } from './models/token-session.model';
+import { TokenRecuperacion } from './models/token-recuperacion.model';
 import { LoginDto } from './dto/login.dto';
 import {
   RecuperarDto,
@@ -28,19 +31,24 @@ const MS_POR_DIA = 24 * 60 * 60 * 1000;
 
 const sha256 = (valor: string) => crypto.createHash('sha256').update(valor).digest('hex');
 
+/** Rol y carrera se cargan siempre junto con el usuario. */
+const CON_ROL_Y_CARRERA = [Rol, Carrera];
+
 @Injectable()
 export class AuthService {
   constructor(
-    @InjectRepository(Usuario)
-    private usuarioRepository: Repository<Usuario>,
-    @InjectRepository(TokenSession)
-    private tokenRepository: Repository<TokenSession>,
-    @InjectRepository(TokenRecuperacion)
-    private tokenRecuperacionRepository: Repository<TokenRecuperacion>,
+    @InjectModel(Usuario)
+    private usuarioModel: typeof Usuario,
+    @InjectModel(TokenSession)
+    private tokenSessionModel: typeof TokenSession,
+    @InjectModel(TokenRecuperacion)
+    private tokenRecuperacionModel: typeof TokenRecuperacion,
     private jwtService: JwtService,
     private mailService: MailService,
     private configService: ConfigService,
     private permisosService: PermisosService,
+    @InjectConnection()
+    private sequelize: Sequelize,
   ) {}
 
   /** Datos públicos del usuario (respuesta de login y de /auth/me). */
@@ -66,7 +74,7 @@ export class AuthService {
    * delega o quita un permiso, el menú lo refleja al recargar.
    */
   async perfil(usuarioId: number, cliente: TipoCliente) {
-    const usuario = await this.usuarioRepository.findOne({ where: { id: usuarioId } });
+    const usuario = await this.usuarioModel.findByPk(usuarioId, { include: CON_ROL_Y_CARRERA });
     if (!usuario || !usuario.activo) throw new UnauthorizedException('Sesión inválida');
     // `sub` se mantiene por compatibilidad con los clientes que ya lo usan.
     return { sub: usuario.id, cliente, ...(await this.perfilDe(usuario)) };
@@ -87,6 +95,7 @@ export class AuthService {
     cliente: TipoCliente,
     dispositivo: string | null,
     sesion?: TokenSession,
+    transaction?: Transaction,
   ) {
     const esMovil = cliente === 'movil';
     const payload = {
@@ -122,9 +131,8 @@ export class AuthService {
       refreshExpira = new Date(Date.now() + dias * MS_POR_DIA);
     }
 
-    await this.tokenRepository.save({
-      ...(sesion ? { id: sesion.id } : {}),
-      usuario,
+    const datos = {
+      usuario_id: usuario.id,
       cliente,
       dispositivo,
       token_string: access_token,
@@ -132,7 +140,9 @@ export class AuthService {
       fecha_expiracion: refreshExpira ?? expiraAcceso,
       refresh_hash: refresh_token ? sha256(refresh_token) : null,
       refresh_expira: refreshExpira,
-    });
+    };
+    if (sesion) await sesion.update(datos, { transaction });
+    else await this.tokenSessionModel.create(datos, { transaction });
 
     const segundosHasta = (fecha: Date) => Math.floor((fecha.getTime() - Date.now()) / 1000);
     return {
@@ -153,9 +163,9 @@ export class AuthService {
   async login(loginDto: LoginDto) {
     const cedula = this.extraerCedula(loginDto.ruc);
 
-    const usuario = await this.usuarioRepository.findOne({
+    const usuario = await this.usuarioModel.findOne({
       where: { cedula },
-      relations: ['rol'],
+      include: CON_ROL_Y_CARRERA,
     });
 
     if (!usuario) throw new UnauthorizedException('Credenciales inválidas');
@@ -175,7 +185,7 @@ export class AuthService {
       if (usuario.intentos_fallidos >= MAX_INTENTOS_FALLIDOS) {
         usuario.activo = false;
       }
-      await this.usuarioRepository.save(usuario);
+      await usuario.save();
       throw new UnauthorizedException(
         usuario.activo
           ? 'Credenciales inválidas'
@@ -184,19 +194,25 @@ export class AuthService {
     }
 
     usuario.intentos_fallidos = 0;
-    await this.usuarioRepository.save(usuario);
+    await usuario.save();
 
     // Una sesión activa por tipo de cliente: entrar desde el celular no
     // cierra la sesión web (y viceversa), pero un segundo login web sí
     // reemplaza al anterior.
+    //
+    // Se hace en una transacción que bloquea la fila del usuario: si llegan
+    // dos logins a la vez (doble toque en la app, efecto ejecutado dos veces),
+    // el segundo espera al primero y lo reemplaza, en vez de dejar dos
+    // sesiones guardadas.
     const cliente = loginDto.cliente ?? 'web';
-    await this.tokenRepository.delete({ usuario: { id: usuario.id }, cliente });
-
-    const tokens = await this.emitirSesion(
-      usuario,
-      cliente,
-      loginDto.dispositivo ?? null,
-    );
+    const tokens = await this.sequelize.transaction(async (transaction) => {
+      await this.sequelize.query('SELECT 1 FROM "usuarios" WHERE "id" = :id FOR UPDATE', {
+        replacements: { id: usuario.id },
+        transaction,
+      });
+      await this.tokenSessionModel.destroy({ where: { usuario_id: usuario.id, cliente }, transaction });
+      return this.emitirSesion(usuario, cliente, loginDto.dispositivo ?? null, undefined, transaction);
+    });
 
     return {
       ...tokens,
@@ -208,18 +224,18 @@ export class AuthService {
 
   /** Renueva la sesión móvil con el refresh token (rotación: el anterior deja de servir). */
   async refrescar(refreshToken: string) {
-    const sesion = await this.tokenRepository.findOne({
+    const sesion = await this.tokenSessionModel.findOne({
       where: { refresh_hash: sha256(refreshToken) },
-      relations: ['usuario', 'usuario.rol', 'usuario.carrera'],
+      include: [{ model: Usuario, include: CON_ROL_Y_CARRERA }],
     });
 
     if (!sesion || !sesion.refresh_expira || sesion.refresh_expira < new Date()) {
-      if (sesion) await this.tokenRepository.delete({ id: sesion.id });
+      if (sesion) await sesion.destroy();
       throw new UnauthorizedException('Sesión expirada, inicia sesión nuevamente');
     }
 
     if (!sesion.usuario.activo) {
-      await this.tokenRepository.delete({ id: sesion.id });
+      await sesion.destroy();
       throw new UnauthorizedException('Cuenta desactivada');
     }
 
@@ -232,27 +248,27 @@ export class AuthService {
       ? tokenRecibido.replace('Bearer ', '').trim()
       : '';
     if (tokenLimpio) {
-      await this.tokenRepository.delete({ token_string: tokenLimpio });
+      await this.tokenSessionModel.destroy({ where: { token_string: tokenLimpio } });
     }
     return { success: true };
   }
 
   async solicitarRecuperacion(recuperarDto: RecuperarDto) {
-    const usuario = await this.usuarioRepository.findOne({
+    const usuario = await this.usuarioModel.findOne({
       where: { correo: recuperarDto.correo },
     });
 
     // Por seguridad, no revelamos si el correo existe o no en el sistema.
     if (usuario && usuario.activo) {
-      await this.tokenRecuperacionRepository.delete({
-        usuario: { id: usuario.id },
+      await this.tokenRecuperacionModel.destroy({
+        where: { usuario_id: usuario.id },
       });
 
       const token = crypto.randomBytes(32).toString('hex');
       const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
 
-      await this.tokenRecuperacionRepository.save({
-        usuario,
+      await this.tokenRecuperacionModel.create({
+        usuario_id: usuario.id,
         token_hash: tokenHash,
         expira_en: new Date(Date.now() + DURACION_TOKEN_RECUPERACION_MS),
         utilizado: false,
@@ -275,14 +291,14 @@ export class AuthService {
   async verificarTokenRecuperacion(token: string) {
     const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
 
-    const tokenRec = await this.tokenRecuperacionRepository.findOne({
+    const tokenRec = await this.tokenRecuperacionModel.findOne({
       where: { token_hash: tokenHash, utilizado: false },
     });
 
     if (!tokenRec) throw new BadRequestException('Token inválido');
 
     if (tokenRec.expira_en < new Date()) {
-      await this.tokenRecuperacionRepository.delete(tokenRec.id);
+      await tokenRec.destroy();
       throw new BadRequestException('El enlace ha expirado');
     }
 
@@ -295,15 +311,15 @@ export class AuthService {
       .update(resetDto.token)
       .digest('hex');
 
-    const tokenRec = await this.tokenRecuperacionRepository.findOne({
+    const tokenRec = await this.tokenRecuperacionModel.findOne({
       where: { token_hash: tokenHash, utilizado: false },
-      relations: ['usuario'],
+      include: [Usuario],
     });
 
     if (!tokenRec) throw new BadRequestException('Token inválido');
 
     if (tokenRec.expira_en < new Date()) {
-      await this.tokenRecuperacionRepository.delete(tokenRec.id);
+      await tokenRec.destroy();
       throw new BadRequestException('El enlace ha expirado, solicita uno nuevo');
     }
 
@@ -315,18 +331,16 @@ export class AuthService {
     tokenRec.usuario.intentos_fallidos = 0;
     tokenRec.usuario.debeCambiarClave = false;
 
-    await this.usuarioRepository.save(tokenRec.usuario);
-    await this.tokenRecuperacionRepository.delete(tokenRec.id);
+    await tokenRec.usuario.save();
+    await tokenRec.destroy();
     // Cerramos cualquier sesión activa por seguridad.
-    await this.tokenRepository.delete({ usuario: { id: tokenRec.usuario.id } });
+    await this.tokenSessionModel.destroy({ where: { usuario_id: tokenRec.usuario.id } });
 
     return { success: true, message: 'Contraseña actualizada correctamente' };
   }
 
   async cambiarClave(usuarioId: number, dto: CambiarClaveDto) {
-    const usuario = await this.usuarioRepository.findOne({
-      where: { id: usuarioId },
-    });
+    const usuario = await this.usuarioModel.findByPk(usuarioId);
     if (!usuario) throw new NotFoundException('Usuario no encontrado');
 
     usuario.password_hash = await bcrypt.hash(dto.nuevaClave, 10);
@@ -334,7 +348,7 @@ export class AuthService {
     usuario.intentos_fallidos = 0;
     usuario.debeCambiarClave = false;
 
-    await this.usuarioRepository.save(usuario);
+    await usuario.save();
 
     return { success: true, message: 'Contraseña actualizada con éxito' };
   }

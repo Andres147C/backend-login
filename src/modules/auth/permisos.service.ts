@@ -1,5 +1,7 @@
 import { Injectable } from '@nestjs/common';
-import { DataSource } from 'typeorm';
+import { InjectConnection } from '@nestjs/sequelize';
+import { QueryTypes } from 'sequelize';
+import { Sequelize } from 'sequelize-typescript';
 
 /**
  * Permisos efectivos de un usuario (rol + carrera + delegados), leídos de la
@@ -8,24 +10,24 @@ import { DataSource } from 'typeorm';
  */
 @Injectable()
 export class PermisosService {
-  constructor(private readonly dataSource: DataSource) {}
+  constructor(@InjectConnection() private readonly sequelize: Sequelize) {}
 
   async codigos(usuarioId: number): Promise<string[]> {
-    const filas: { codigo: string }[] = await this.dataSource.query(
-      `SELECT DISTINCT "codigo" FROM "v_permisos_efectivos" WHERE "usuario_id" = $1 ORDER BY "codigo"`,
-      [usuarioId],
+    const filas = await this.sequelize.query<{ codigo: string }>(
+      `SELECT DISTINCT "codigo" FROM "v_permisos_efectivos" WHERE "usuario_id" = :usuarioId ORDER BY "codigo"`,
+      { replacements: { usuarioId }, type: QueryTypes.SELECT },
     );
     return filas.map((f) => f.codigo);
   }
 
   /** Igual que `codigos`, con nombre y módulo (para armar menús y pantallas). */
   async detalle(usuarioId: number): Promise<{ codigo: string; nombre: string; modulo: string }[]> {
-    return this.dataSource.query(
+    return this.sequelize.query<{ codigo: string; nombre: string; modulo: string }>(
       `SELECT p."codigo", p."nombre", p."modulo"
          FROM "permisos" p
-        WHERE p."codigo" IN (SELECT "codigo" FROM "v_permisos_efectivos" WHERE "usuario_id" = $1)
+        WHERE p."codigo" IN (SELECT "codigo" FROM "v_permisos_efectivos" WHERE "usuario_id" = :usuarioId)
         ORDER BY p."modulo", p."id"`,
-      [usuarioId],
+      { replacements: { usuarioId }, type: QueryTypes.SELECT },
     );
   }
 }

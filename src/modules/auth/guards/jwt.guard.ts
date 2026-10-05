@@ -4,15 +4,19 @@ import {
   ExecutionContext,
 } from '@nestjs/common';
 import { AuthGuard } from '@nestjs/passport';
-import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
-import { TokenSession } from '../entities/token-session.entity';
+import { InjectModel } from '@nestjs/sequelize';
+import { TokenSession } from '../models/token-session.model';
 
+/**
+ * Además de validar la firma del JWT, verifica que la sesión siga activa en
+ * `token_session` (se borra al cerrar sesión, al desactivar al usuario o al
+ * iniciar otra sesión del mismo tipo de cliente).
+ */
 @Injectable()
 export class JwtGuard extends AuthGuard('jwt') {
   constructor(
-    @InjectRepository(TokenSession)
-    private tokenRepository: Repository<TokenSession>,
+    @InjectModel(TokenSession)
+    private tokenSessionModel: typeof TokenSession,
   ) {
     super();
   }
@@ -23,14 +27,14 @@ export class JwtGuard extends AuthGuard('jwt') {
     const token = request.headers.authorization?.split(' ')[1];
     if (!token) throw new UnauthorizedException('Token inválido o expirado');
 
-    const sesion = await this.tokenRepository.findOne({
+    const sesion = await this.tokenSessionModel.findOne({
       where: { token_string: token },
     });
     if (!sesion) {
       throw new UnauthorizedException('Sesión cerrada, inicie sesión nuevamente');
     }
     if (sesion.fecha_expiracion < new Date()) {
-      await this.tokenRepository.delete({ id: sesion.id });
+      await sesion.destroy();
       throw new UnauthorizedException('Sesión expirada, inicie sesión nuevamente');
     }
 

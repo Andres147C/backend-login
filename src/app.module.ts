@@ -1,6 +1,6 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
-import { TypeOrmModule } from '@nestjs/typeorm';
+import { SequelizeModule } from '@nestjs/sequelize';
 import { ThrottlerModule, ThrottlerGuard } from '@nestjs/throttler';
 import { APP_GUARD } from '@nestjs/core';
 import { AuthModule } from './modules/auth/auth.module';
@@ -20,18 +20,21 @@ import { AppService } from './app.service';
       },
     ]),
 
-    TypeOrmModule.forRootAsync({
+    SequelizeModule.forRootAsync({
       imports: [ConfigModule],
       useFactory: (configService: ConfigService) => ({
-        // Esquema administrado por las migraciones del proyecto /database.
-        type: 'postgres',
+        dialect: 'postgres' as const,
         host: configService.get<string>('DB_HOST'),
-        port: configService.get<number>('DB_PORT'),
+        port: Number(configService.get<string>('DB_PORT') ?? 5432),
         username: configService.get<string>('DB_USERNAME'),
         password: configService.get<string>('DB_PASSWORD'),
         database: configService.get<string>('DB_NAME'),
-        entities: [__dirname + '/**/*.entity{.ts,.js}'],
+        // Cada módulo registra sus modelos con SequelizeModule.forFeature.
+        autoLoadModels: true,
+        // NUNCA sincronizar: el esquema lo crean las migraciones de /database
+        // y la base la comparten todos los módulos del sistema.
         synchronize: false,
+        logging: false,
       }),
       inject: [ConfigService],
     }),

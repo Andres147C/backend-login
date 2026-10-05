@@ -1,5 +1,5 @@
 import { Module } from '@nestjs/common';
-import { TypeOrmModule } from '@nestjs/typeorm';
+import { SequelizeModule } from '@nestjs/sequelize';
 import { JwtModule, JwtSignOptions } from '@nestjs/jwt';
 import { PassportModule } from '@nestjs/passport';
 import { ConfigModule, ConfigService } from '@nestjs/config';
@@ -8,10 +8,11 @@ import { AuthService } from './auth.service';
 import { JwtStrategy } from './strategies/jwt.strategy';
 import { JwtGuard } from './guards/jwt.guard';
 import { MailModule } from '../mail/mail.module';
-import { TokenSession } from './entities/token-session.entity';
-import { TokenRecuperacion } from './entities/token-recuperacion.entity';
-import { Usuario } from '../usuarios/entities/usuario.entity';
-import { Carrera } from '../carreras/entities/carrera.entity';
+import { TokenSession } from './models/token-session.model';
+import { TokenRecuperacion } from './models/token-recuperacion.model';
+import { Usuario } from '../usuarios/models/usuario.model';
+import { Carrera } from '../carreras/models/carrera.model';
+import { Rol } from '../roles/models/rol.model';
 import { PermisosService } from './permisos.service';
 import { PermisosGuard } from './guards/permisos.guard';
 
@@ -20,7 +21,7 @@ import { PermisosGuard } from './guards/permisos.guard';
     PassportModule,
     ConfigModule,
     MailModule,
-    TypeOrmModule.forFeature([TokenSession, TokenRecuperacion, Usuario, Carrera]),
+    SequelizeModule.forFeature([TokenSession, TokenRecuperacion, Usuario, Rol, Carrera]),
     JwtModule.registerAsync({
       imports: [ConfigModule],
       inject: [ConfigService],
@@ -37,6 +38,6 @@ import { PermisosGuard } from './guards/permisos.guard';
   ],
   controllers: [AuthController],
   providers: [AuthService, JwtStrategy, JwtGuard, PermisosService, PermisosGuard],
-  exports: [JwtGuard, PermisosGuard, PermisosService, JwtModule, PassportModule, TypeOrmModule],
+  exports: [JwtGuard, PermisosGuard, PermisosService, JwtModule, PassportModule, SequelizeModule],
 })
 export class AuthModule {}
