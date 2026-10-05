@@ -9,7 +9,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import type { Request } from 'express';
-import { Throttle } from '@nestjs/throttler';
+import { SkipThrottle, Throttle } from '@nestjs/throttler';
 import { AuthService } from './auth.service';
 import { LoginDto, RefreshDto } from './dto/login.dto';
 import {
@@ -48,6 +48,10 @@ export class AuthController {
     return this.authService.refrescar(dto.refresh_token);
   }
 
+  // Sin límite por IP: los demás backends del sistema (ej. backend-estudiantes)
+  // validan aquí cada petición de sus usuarios desde una misma IP. Igual exige
+  // un token válido.
+  @SkipThrottle()
   @UseGuards(JwtGuard)
   @Get('me')
   perfil(@Req() req: RequestConUsuario) {
