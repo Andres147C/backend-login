@@ -54,4 +54,9 @@ export class Usuario {
   // (util para claves temporales creadas por un administrador).
   @Column({ name: 'debe_cambiar_clave', default: false })
   debeCambiarClave: boolean;
+
+  // Cuándo se comprobó que el correo es del usuario (código del primer
+  // ingreso o enlace de recuperación). NULL = sin verificar.
+  @Column({ name: 'correo_verificado_at', type: 'timestamptz', nullable: true })
+  correoVerificadoAt: Date | null;
 }

@@ -10,6 +10,7 @@ import { JwtGuard } from './guards/jwt.guard';
 import { MailModule } from '../mail/mail.module';
 import { TokenSession } from './entities/token-session.entity';
 import { TokenRecuperacion } from './entities/token-recuperacion.entity';
+import { CodigoVerificacion } from './entities/codigo-verificacion.entity';
 import { Usuario } from '../usuarios/entities/usuario.entity';
 import { Carrera } from '../carreras/entities/carrera.entity';
 import { PermisosService } from './permisos.service';
@@ -23,6 +24,7 @@ import { PermisosGuard } from './guards/permisos.guard';
     TypeOrmModule.forFeature([
       TokenSession,
       TokenRecuperacion,
+      CodigoVerificacion,
       Usuario,
       Carrera,
     ]),

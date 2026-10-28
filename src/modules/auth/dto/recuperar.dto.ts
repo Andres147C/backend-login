@@ -1,4 +1,10 @@
-import { IsEmail, IsString, Matches, MinLength } from 'class-validator';
+import {
+  IsEmail,
+  IsOptional,
+  IsString,
+  Matches,
+  MinLength,
+} from 'class-validator';
 
 export class RecuperarDto {
   @IsEmail({}, { message: 'Ingrese un correo electrónico válido' })
@@ -40,4 +46,10 @@ export class CambiarClaveDto {
     message: 'La contraseña debe tener al menos un carácter especial',
   })
   nuevaClave: string;
+
+  // Código enviado al correo. Obligatorio en el primer ingreso mientras el
+  // correo no esté verificado (POST /auth/verificacion/enviar).
+  @IsOptional()
+  @Matches(/^\d{6}$/, { message: 'El código debe tener 6 dígitos' })
+  codigo?: string;
 }

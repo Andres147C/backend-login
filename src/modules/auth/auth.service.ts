@@ -3,6 +3,7 @@ import {
   UnauthorizedException,
   BadRequestException,
   NotFoundException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Not, Repository } from 'typeorm';
@@ -13,6 +14,7 @@ import * as crypto from 'crypto';
 import { Usuario } from '../usuarios/entities/usuario.entity';
 import { TokenSession, TipoCliente } from './entities/token-session.entity';
 import { TokenRecuperacion } from './entities/token-recuperacion.entity';
+import { CodigoVerificacion } from './entities/codigo-verificacion.entity';
 import { LoginDto } from './dto/login.dto';
 import {
   RecuperarDto,
@@ -25,6 +27,9 @@ import { PermisosService } from './permisos.service';
 const MAX_INTENTOS_FALLIDOS = 5;
 const DURACION_TOKEN_RECUPERACION_MS = 15 * 60 * 1000; // 15 minutos
 const MS_POR_DIA = 24 * 60 * 60 * 1000;
+const DURACION_CODIGO_MS = 15 * 60 * 1000; // 15 minutos
+const ESPERA_REENVIO_MS = 60 * 1000; // un código nuevo cada minuto como máximo
+const MAX_INTENTOS_CODIGO = 5;
 
 const sha256 = (valor: string) =>
   crypto.createHash('sha256').update(valor).digest('hex');
@@ -54,6 +59,8 @@ export class AuthService {
     private tokenRepository: Repository<TokenSession>,
     @InjectRepository(TokenRecuperacion)
     private tokenRecuperacionRepository: Repository<TokenRecuperacion>,
+    @InjectRepository(CodigoVerificacion)
+    private codigoRepository: Repository<CodigoVerificacion>,
     private jwtService: JwtService,
     private mailService: MailService,
     private configService: ConfigService,
@@ -81,6 +88,7 @@ export class AuthService {
       permisos: await this.permisosService.codigos(usuario.id),
       permisos_detalle: await this.permisosService.detalle(usuario.id),
       debe_cambiar_clave: usuario.debeCambiarClave,
+      correo_verificado: !!usuario.correoVerificadoAt,
     };
   }
 
@@ -394,6 +402,8 @@ export class AuthService {
     usuario.activo = true;
     usuario.intentos_fallidos = 0;
     usuario.debeCambiarClave = false;
+    // El enlace llegó a su correo: también prueba que el correo es suyo.
+    usuario.correoVerificadoAt ??= new Date();
 
     await this.dataSource.transaction(async (manager) => {
       await manager.save(usuario);
@@ -430,12 +440,21 @@ export class AuthService {
       );
     }
 
+    // Primer ingreso con el correo sin verificar: la contraseña temporal (la
+    // cédula) no basta; hace falta el código que llegó a su correo.
+    const pideCodigo = usuario.debeCambiarClave && !usuario.correoVerificadoAt;
+    const codigo = pideCodigo
+      ? await this.comprobarCodigo(usuario, dto.codigo)
+      : null;
+
     usuario.password_hash = await bcrypt.hash(dto.nuevaClave, 10);
     usuario.intentos_fallidos = 0;
     usuario.debeCambiarClave = false;
+    if (codigo) usuario.correoVerificadoAt = new Date();
 
     await this.dataSource.transaction(async (manager) => {
       await manager.save(usuario);
+      if (codigo) await manager.delete(CodigoVerificacion, { id: codigo.id });
       // Se mantiene solo la sesión desde la que se cambió la clave.
       await manager.delete(TokenSession, {
         usuario: { id: usuario.id },
@@ -444,5 +463,106 @@ export class AuthService {
     });
 
     return { success: true, message: 'Contraseña actualizada con éxito' };
+  }
+
+  // ------------------------------------------- verificación del correo
+
+  /**
+   * Envía un código de 6 dígitos al correo del usuario autenticado. Solo
+   * aplica en el primer ingreso (contraseña temporal) con el correo sin
+   * verificar; reemplaza el código anterior.
+   */
+  async enviarCodigoVerificacion(usuarioId: number) {
+    const usuario = await this.usuarioRepository.findOne({
+      where: { id: usuarioId },
+    });
+    if (!usuario || !usuario.activo)
+      throw new UnauthorizedException('Sesión inválida');
+    if (usuario.correoVerificadoAt) {
+      return { verificado: true, correo: usuario.correo };
+    }
+    if (!usuario.debeCambiarClave) {
+      throw new BadRequestException(
+        'El código solo se pide en el primer ingreso',
+      );
+    }
+
+    const anterior = await this.codigoRepository.findOne({
+      where: { usuario: { id: usuario.id } },
+    });
+    if (anterior) {
+      const espera =
+        anterior.creado_at.getTime() + ESPERA_REENVIO_MS - Date.now();
+      if (espera > 0) {
+        throw new BadRequestException(
+          `Espera ${Math.ceil(espera / 1000)} segundos para pedir otro código`,
+        );
+      }
+      await this.codigoRepository.delete(anterior.id);
+    }
+
+    const codigo = crypto.randomInt(0, 1_000_000).toString().padStart(6, '0');
+    const guardado = await this.codigoRepository.save({
+      usuario,
+      correo: usuario.correo,
+      codigo_hash: sha256(`${usuario.id}:${codigo}`),
+      expira_en: new Date(Date.now() + DURACION_CODIGO_MS),
+      intentos: 0,
+    });
+
+    try {
+      await this.mailService.enviarCodigoVerificacion(
+        usuario.correo,
+        codigo,
+        usuario.nombres,
+      );
+    } catch {
+      // Sin correo no hay forma de verificar: se borra para poder reintentar.
+      await this.codigoRepository.delete(guardado.id);
+      throw new ServiceUnavailableException(
+        'No se pudo enviar el correo con el código. Intenta de nuevo en unos minutos.',
+      );
+    }
+
+    return {
+      verificado: false,
+      correo: usuario.correo,
+      expira_en: guardado.expira_en,
+    };
+  }
+
+  /** Valida el código del primer ingreso; cuenta los intentos fallidos. */
+  private async comprobarCodigo(usuario: Usuario, codigo?: string) {
+    if (!codigo) {
+      throw new BadRequestException(
+        'Escribe el código que enviamos a tu correo',
+      );
+    }
+    const guardado = await this.codigoRepository.findOne({
+      where: { usuario: { id: usuario.id } },
+    });
+    if (!guardado || guardado.correo !== usuario.correo) {
+      throw new BadRequestException('No hay un código vigente: pide uno nuevo');
+    }
+    if (guardado.expira_en < new Date()) {
+      await this.codigoRepository.delete(guardado.id);
+      throw new BadRequestException('El código venció: pide uno nuevo');
+    }
+    if (guardado.intentos >= MAX_INTENTOS_CODIGO) {
+      await this.codigoRepository.delete(guardado.id);
+      throw new BadRequestException(
+        'Demasiados intentos con este código: pide uno nuevo',
+      );
+    }
+    if (guardado.codigo_hash !== sha256(`${usuario.id}:${codigo}`)) {
+      await this.codigoRepository.increment({ id: guardado.id }, 'intentos', 1);
+      const quedan = MAX_INTENTOS_CODIGO - guardado.intentos - 1;
+      throw new BadRequestException(
+        quedan > 0
+          ? `Código incorrecto. Te quedan ${quedan} intentos.`
+          : 'Código incorrecto. Pide un código nuevo.',
+      );
+    }
+    return guardado;
   }
 }

@@ -87,6 +87,18 @@ export class AuthController {
     return this.authService.resetPassword(resetDto);
   }
 
+  // Primer ingreso: envía el código de verificación al correo del usuario.
+  @Throttle({ default: { limit: 3, ttl: 60000 } })
+  @UseGuards(JwtGuard)
+  @Post('verificacion/enviar')
+  enviarCodigoVerificacion(@Req() req: RequestConUsuario) {
+    const usuarioId = req.user?.sub;
+    if (!usuarioId) {
+      throw new UnauthorizedException('No se pudo identificar al usuario');
+    }
+    return this.authService.enviarCodigoVerificacion(usuarioId);
+  }
+
   @Throttle({ default: { limit: 5, ttl: 60000 } })
   @UseGuards(JwtGuard)
   @Post('cambiar-clave')
