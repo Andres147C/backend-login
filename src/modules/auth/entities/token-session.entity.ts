@@ -19,7 +19,7 @@ export class TokenSession {
   @JoinColumn({ name: 'usuario_id' })
   usuario: Usuario;
 
-  /** Access token (JWT) vigente de esta sesión. */
+  /** Huella SHA-256 del access token (JWT) vigente de esta sesión; nunca el token. */
   @Column({ length: 512 })
   token_string: string;
 

@@ -23,6 +23,7 @@ import {
 } from './dto/recuperar.dto';
 import { MailService } from '../mail/mail.service';
 import { PermisosService } from './permisos.service';
+import { huellaToken, sha256 } from '../../common/huella';
 
 const MAX_INTENTOS_FALLIDOS = 5;
 const DURACION_TOKEN_RECUPERACION_MS = 15 * 60 * 1000; // 15 minutos
@@ -31,8 +32,6 @@ const DURACION_CODIGO_MS = 15 * 60 * 1000; // 15 minutos
 const ESPERA_REENVIO_MS = 60 * 1000; // un código nuevo cada minuto como máximo
 const MAX_INTENTOS_CODIGO = 5;
 
-const sha256 = (valor: string) =>
-  crypto.createHash('sha256').update(valor).digest('hex');
 
 // Hash bcrypt de relleno: se compara cuando el usuario no existe para que la
 // respuesta tarde lo mismo y no revele qué correos están registrados.
@@ -164,7 +163,8 @@ export class AuthService {
       usuario,
       cliente,
       dispositivo,
-      token_string: access_token,
+      // Solo la huella del token: la tabla no guarda tokens utilizables.
+      token_string: huellaToken(access_token),
       // La sesión vive lo que dure el refresh token (móvil) o el JWT (web).
       fecha_expiracion: refreshExpira ?? expiraAcceso,
       refresh_hash: refresh_token ? sha256(refresh_token) : null,
@@ -319,7 +319,7 @@ export class AuthService {
       ? tokenRecibido.replace('Bearer ', '').trim()
       : '';
     if (tokenLimpio) {
-      await this.tokenRepository.delete({ token_string: tokenLimpio });
+      await this.tokenRepository.delete({ token_string: huellaToken(tokenLimpio) });
     }
     return { success: true };
   }
@@ -458,7 +458,7 @@ export class AuthService {
       // Se mantiene solo la sesión desde la que se cambió la clave.
       await manager.delete(TokenSession, {
         usuario: { id: usuario.id },
-        token_string: Not(tokenActual),
+        token_string: Not(huellaToken(tokenActual)),
       });
     });
 
