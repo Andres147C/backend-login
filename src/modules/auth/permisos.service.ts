@@ -19,7 +19,9 @@ export class PermisosService {
   }
 
   /** Igual que `codigos`, con nombre y módulo (para armar menús y pantallas). */
-  async detalle(usuarioId: number): Promise<{ codigo: string; nombre: string; modulo: string }[]> {
+  async detalle(
+    usuarioId: number,
+  ): Promise<{ codigo: string; nombre: string; modulo: string }[]> {
     return this.dataSource.query(
       `SELECT p."codigo", p."nombre", p."modulo"
          FROM "permisos" p

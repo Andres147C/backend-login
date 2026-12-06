@@ -32,7 +32,6 @@ const DURACION_CODIGO_MS = 15 * 60 * 1000; // 15 minutos
 const ESPERA_REENVIO_MS = 60 * 1000; // un código nuevo cada minuto como máximo
 const MAX_INTENTOS_CODIGO = 5;
 
-
 // Hash bcrypt de relleno: se compara cuando el usuario no existe para que la
 // respuesta tarde lo mismo y no revele qué correos están registrados.
 const HASH_FALSO = bcrypt.hashSync(crypto.randomBytes(16).toString('hex'), 10);
@@ -319,7 +318,9 @@ export class AuthService {
       ? tokenRecibido.replace('Bearer ', '').trim()
       : '';
     if (tokenLimpio) {
-      await this.tokenRepository.delete({ token_string: huellaToken(tokenLimpio) });
+      await this.tokenRepository.delete({
+        token_string: huellaToken(tokenLimpio),
+      });
     }
     return { success: true };
   }

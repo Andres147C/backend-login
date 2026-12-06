@@ -1,4 +1,12 @@
-import { Controller, Get, Param, ParseIntPipe, Patch, Req, UseGuards } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Param,
+  ParseIntPipe,
+  Patch,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
 import type { Request } from 'express';
 import { SkipThrottle } from '@nestjs/throttler';
 import { JwtGuard } from '../auth/guards/jwt.guard';
@@ -27,7 +35,10 @@ export class NotificacionesController {
   }
 
   @Patch(':id/leida')
-  marcarLeida(@Req() req: RequestConUsuario, @Param('id', ParseIntPipe) id: number) {
+  marcarLeida(
+    @Req() req: RequestConUsuario,
+    @Param('id', ParseIntPipe) id: number,
+  ) {
     return this.servicio.marcarLeida(req.user!.sub!, id);
   }
 }
