@@ -6,7 +6,9 @@ import {
 import { AuthGuard } from '@nestjs/passport';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import type { Request } from 'express';
 import { TokenSession } from '../entities/token-session.entity';
+import { huellaToken } from '../../../common/huella';
 
 @Injectable()
 export class JwtGuard extends AuthGuard('jwt') {
@@ -19,12 +21,12 @@ export class JwtGuard extends AuthGuard('jwt') {
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     await super.canActivate(context);
-    const request = context.switchToHttp().getRequest();
+    const request = context.switchToHttp().getRequest<Request>();
     const token = request.headers.authorization?.split(' ')[1];
     if (!token) throw new UnauthorizedException('Token inválido o expirado');
 
     const sesion = await this.tokenRepository.findOne({
-      where: { token_string: token },
+      where: { token_string: huellaToken(token) },
       relations: ['usuario'],
     });
     if (!sesion) {

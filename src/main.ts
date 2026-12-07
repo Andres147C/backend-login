@@ -36,7 +36,7 @@ async function bootstrap() {
     .split(',')
     .filter((o) => o.trim());
   const origenes = [frontendUrl, ...origenesExtra].map(normalizarOrigen);
-  // eslint-disable-next-line no-console
+
   console.log(`CORS permitido para: ${origenes.join(', ')}`);
   app.enableCors({
     origin: origenes,
@@ -57,7 +57,7 @@ async function bootstrap() {
 
   const port = process.env.PORT ?? 3001;
   await app.listen(port);
-  // eslint-disable-next-line no-console
+
   console.log(`🚀 backend-login escuchando en el puerto ${port}`);
 }
-bootstrap();
+void bootstrap();
